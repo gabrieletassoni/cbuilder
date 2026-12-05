@@ -1,40 +1,64 @@
-name: Ruby Gem
-'on': push
+name: Test
+
+# Every push and pull request on release/3 runs the test suite on PostgreSQL 15 (never SQLite),
+# like the Thecore ATOMs' "Test and publish" workflow (thecore_settings). There is no publish job:
+# this gem has never been published on RubyGems (and the name "cbuilder" belongs to an unrelated
+# gem there); host apps load it as a path: submodule. Adding the publish job is a decision of the
+# maintainer: copy it from thecore_settings' gempush.yml ("needs: test", push only).
+
+on:
+  push:
+    branches: [ release/3 ]
+  pull_request:
+    branches: [ release/3 ]
+
 jobs:
-  build:
-    name: Build + Publish
+  test:
+    name: Test suite
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - name: Check if version already exists
-        id: check_version
-        run:
-          - >-
-            version=$(grep -oP 'VERSION = "K[^"]+' lib/*/version.rb | awk -F'.'
-            '{print $1"."$2"."$3})
-          - git fetch --unshallow --tags
-          - echo $?
-      - name: Set git tag
-        run:
-          - git config --local user.email "noreply@alchemic.it"
-          - git config --local user.name "AlchemicIT"
-          - >-
-            version=$(grep -oP 'VERSION = "K[^"]+' lib/*/version.rb | awk -F'.'
-            '{print $1"."$2"."$3})
-          - git tag -a $version -m "Version $version"
-          - git push --tags
-        if: env.version_exists == 'false'
-      - name: Publish to RubyGems
-        run:
-          - mkdir -p $HOME/.gem
-          - touch $HOME/.gem/credentials
-          - chmod 0600 $HOME/.gem/credentials
-          - |-
-            printf -- "---
-            :rubygems_api_key: ${GEM_HOST_API_KEY}
-            " > $HOME/.gem/credentials
-          - gem build *.gemspec
-          - gem push *.gem
-        if: env.version_exists == 'false'
+
+    services:
+      postgres:
+        image: postgres:15-bookworm
         env:
-          GEM_HOST_API_KEY: ${{secrets.RUBYGEMS_AUTH_TOKEN}}
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    # test/dummy/config/database.yml reads PGHOST/PGPORT/PGUSER/PGPASSWORD.
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      RAILS_ENV: test
+      CI: true
+      JUNIT_REPORT_DIR: ${{ github.workspace }}/tmp/junit
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true # runs 'bundle install' and caches installed gems automatically
+
+      - name: Create the test database
+        run: cd test/dummy && bin/rails db:create
+
+      - name: Run test suite
+        run: bundle exec rake test
+
+      - name: Keep the JUnit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit
+          path: tmp/junit/
+          if-no-files-found: error

@@ -164,3 +164,9 @@ config/database.yml
 !/app/assets/builds/.keep
 /node_modules
 *.vsix
+# ATOMs keep Gemfile.lock untracked: host apps resolve the dependencies.
+Gemfile.lock
+# Dummy app runtime files.
+/test/dummy/log/*.log
+/test/dummy/tmp/
+/test/dummy/storage/*
